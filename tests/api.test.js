@@ -39,3 +39,23 @@ test("device API authorization and validation", async () => {
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test("rate limiter rejects excessive API requests", async () => {
+  const server = createApp({ deviceKeys: { alpha: key } }).listen(0, "127.0.0.1");
+  try {
+    if (!server.listening) await new Promise(resolve => server.once("listening", resolve));
+    const url = "http://127.0.0.1:" + server.address().port + "/api/dashboard/alpha";
+    for (let i = 0; i < 120; i++) {
+      const response = await fetch(url);
+      assert.equal(response.status, 401);
+      await response.text();
+    }
+    const response = await fetch(url);
+    assert.equal(response.status, 429);
+    assert.ok(Number(response.headers.get("retry-after")) > 0);
+    await response.text();
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});

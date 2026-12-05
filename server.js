@@ -18,6 +18,31 @@ function createApp({ model = Data, deviceKeys = {}, allowedOrigins = [] } = {}) 
   app.use(cors({ origin(origin, cb) {
     cb(null, !origin || allowedOrigins.includes(origin));
   }}));
+  // Bounded, per-process rate limiter. A shared gateway is needed for multi-instance deployment.
+  const windows = new Map();
+  app.use("/api", (req, res, next) => {
+    if (req.method === "OPTIONS") return next();
+    const now = Date.now();
+    const ip = req.ip;
+    let entry = windows.get(ip);
+    if (!entry || entry.until <= now) {
+      if (windows.size >= 10000) {
+        for (const [id, state] of windows) {
+          if (state.until <= now) windows.delete(id);
+        }
+        if (windows.size >= 10000 && !windows.has(ip)) {
+          return res.status(503).json({ error: "Temporarily unavailable" });
+        }
+      }
+      entry = { count: 0, until: now + 60000 };
+      windows.set(ip, entry);
+    }
+    if (++entry.count > 120) {
+      res.set("Retry-After", String(Math.ceil((entry.until - now) / 1000)));
+      return res.status(429).json({ error: "Too many requests" });
+    }
+    next();
+  });
   app.use(express.json({ limit: "16kb" }));
   const validId = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(value);
   const authenticate = (req, res, next) => {
